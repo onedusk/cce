@@ -184,6 +184,12 @@ only for a job that has not finished). Force only a job that no process runs: th
 the API can share one SQLite file, and a forced retry of a job another
 process is still running starts a second run of it.
 
+A run cancelled while in progress (embedded `JobHandle.cancel()`, the
+engine's `close()`, `cce curate` giving up at `--timeout`, an API shutdown
+past its grace period) is recorded CANCELLED and keeps what it had produced:
+its stage records, and a package of the paths that had finished, as a FAILED
+run does. `cce emit-mdx --job` emits such a package only with `--force`.
+
 **New configuration surfaces must enter through the registry** — add a field
 to `ConfigRegistry`, load it in `load()`, and consume it from
 `build_components`. Do not add `load_*` calls to `engine.py` or

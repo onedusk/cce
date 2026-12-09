@@ -9,9 +9,10 @@ rather than re-explains them (M03, ADR-003).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -495,6 +496,7 @@ class Pipeline:
         policy: SourcePolicy,
         *,
         job_id: str | None = None,
+        on_cancel: Callable[[PipelineResult], None] | None = None,
     ) -> PipelineResult:
         """Execute the full pipeline for a curation request.
 
@@ -503,6 +505,12 @@ class Pipeline:
 
         ``job_id`` is the caller's job id (the engine and API pass the stored
         one) for the Job, its log records and the package; None mints one.
+
+        ``on_cancel`` is called when the run is cancelled (a wait timeout,
+        ``close()``), before the cancellation propagates, with what the run
+        had produced: the Job (status CANCELLED, stage records so far) and a
+        package of the paths that had finished, or None. A cancelled run
+        keeps what a failed one keeps.
 
         Orchestration narrative only — stage bodies live in the phase helpers
         (M07, lifted verbatim per ADR-005; closes audit M1).
@@ -634,6 +642,20 @@ class Pipeline:
                 package=package, job=job, gate_results=runs.gate_results
             )
 
+        except asyncio.CancelledError:
+            if on_cancel is not None:
+                stage = job.stage
+                package = self._partial_package(
+                    job, request, run_id, runs, [*context, *evidence], token_usage
+                )
+                on_cancel(
+                    PipelineResult(
+                        package=package,
+                        job=self._update_job(job, JobStatus.CANCELLED, stage=stage),
+                        gate_results=runs.gate_results,
+                    )
+                )
+            raise
         except Exception as e:
             # Paths now run sequentially (M03), so a failing path raises its
             # exception directly — no grouped-exception unwrap needed.
@@ -642,35 +664,9 @@ class Pipeline:
             code, error_stage = _error_code_and_stage(
                 e, failed_stage or JobStage.DISCOVER
             )
-            # The job still fails, but paths that finished before the failing
-            # one keep their units and verification records in the package.
-            package = None
-            if runs.units:
-                try:
-                    package = self._build_output_package(
-                        job=job,
-                        request=request,
-                        run_id=run_id,
-                        units=runs.units,
-                        verification=_path_verifications(
-                            [
-                                p
-                                for p in request.paths
-                                if p in runs.gate_results_by_path
-                            ],
-                            runs.units,
-                            runs.gate_results_by_path,
-                            runs.writer_gaps_by_path,
-                            job.stages,
-                        ),
-                        evidence=[*context, *evidence],
-                        token_usage=token_usage,
-                    )
-                except Exception:
-                    # Never let the partial package replace the run's error.
-                    job_logger.exception(
-                        "Pipeline run %s: partial package not built", run_id
-                    )
+            package = self._partial_package(
+                job, request, run_id, runs, [*context, *evidence], token_usage
+            )
             return PipelineResult(
                 package=package,
                 job=self._update_job(
@@ -685,6 +681,43 @@ class Pipeline:
                 gate_results=runs.gate_results,
                 error=e,
             )
+
+    def _partial_package(
+        self,
+        job: Job,
+        request: CurationRequest,
+        run_id: str,
+        runs: _PathRuns,
+        evidence: list[Evidence],
+        token_usage: dict[str, int],
+    ) -> PublishPackage | None:
+        """The package of a run that failed or was cancelled: the units and
+        verification records of the paths that finished before it stopped,
+        or None when none had (or the package cannot be built)."""
+        if not runs.units:
+            return None
+        try:
+            return self._build_output_package(
+                job=job,
+                request=request,
+                run_id=run_id,
+                units=runs.units,
+                verification=_path_verifications(
+                    [p for p in request.paths if p in runs.gate_results_by_path],
+                    runs.units,
+                    runs.gate_results_by_path,
+                    runs.writer_gaps_by_path,
+                    job.stages,
+                ),
+                evidence=evidence,
+                token_usage=token_usage,
+            )
+        except Exception:
+            # Never let the partial package replace the run's own outcome.
+            logging.LoggerAdapter(logger, extra={"job_id": job.id}).exception(
+                "Pipeline run %s: partial package not built", run_id
+            )
+            return None
 
     # --- run() phase helpers (M07 — extracted from run(), bodies lifted
     # verbatim per ADR-005; finding 1.2) --------------------------------------
