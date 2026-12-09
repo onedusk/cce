@@ -17,7 +17,9 @@ For engine tuning values, three layers apply. Higher wins:
 A `.env` file at the repo root (gitignored) is the conventional place for
 layer 1 — `cp .env.example .env` and edit. The `cce` CLI loads `./.env` from
 the working directory at start-up (variables already set in the environment
-win); the runner scripts do the same via `cce.load_env_file()`. The embedded
+win); most runner scripts load the repo-root `.env` via `cce.load_env_file()`
+(`run_live_humanization.py` and `research/run_parasitic_prompt_test.py` parse
+it inline). The embedded
 engine and the library don't read `.env`: they only consult `os.environ`. Note the `.env` parser splits on the first
 `=` and does **not** strip inline comments, so keep comments on their own line.
 
@@ -26,6 +28,7 @@ engine and the library don't read `.env`: they only consult `os.environ`. Note t
 The engine config file is *opt-in* — nothing is loaded implicitly. Pass it:
 
 - `uv run cce api start --config path/to/config.yaml`
+- `uv run cce curate "<topic>" --policy-id <id> --config path/to/config.yaml`
 - `uv run cce emit-mdx --config path/to/config.yaml ...` (`cce status`,
   `cce jobs` and the `cce api key ...` commands accept `--config` the same
   way)
@@ -59,14 +62,16 @@ The engine and the API log the effective `publish_policy` once at start-up.
 the one sanctioned load entry for engine and API code (ADR-002,
 audit-2026-06-09). Both `CurationEngine.embedded()` and the API lifespan
 build exactly one registry at startup and pass it to the component factory —
-neither calls the individual loaders or hardcodes paths (a source-inspection
-test in `tests/test_components.py` enforces this).
+neither calls the policy, path-config, taxonomy or marker loaders or
+hardcodes paths (a source-inspection test in `tests/test_components.py`
+enforces this).
 
 `load()` runs in this order:
 
 1. **Engine config** — `load_config(config_path)` (env > YAML > `types.py`
-   defaults). The API lifespan passes its already-built `EngineConfig` via
-   the `engine=` keyword instead, since `create_app()` accepts one.
+   defaults). Both `CurationEngine.embedded()` and the API (`create_app()`)
+   call `load_config` themselves first and pass the already-built
+   `EngineConfig` via the `engine=` keyword instead.
 2. **Policies** — `load_policies(root / "policies")` (or the `policies_dir`
    argument). Forgiving per PDR-003: a missing directory yields an empty
    dict, a loader exception is logged and tolerated, and malformed
@@ -181,7 +186,8 @@ process is still running starts a second run of it.
 **New configuration surfaces must enter through the registry** — add a field
 to `ConfigRegistry`, load it in `load()`, and consume it from
 `build_components`. Do not add `load_*` calls to `engine.py` or
-`api/app.py`; the drift-tripwire test will fail the build.
+`api/app.py`; the drift-tripwire test fails the build on `load_policies`,
+`load_path_configs`, `load_taxonomy` and `load_markers`.
 
 ## YAML directories: content vs engine tuning
 
@@ -194,7 +200,8 @@ shaped*. Loaded by id at job time, not part of `EngineConfig`:
   tiers, recency rules). Keyed by the `id` field inside each file — that id is
   what `--policy-id` and the API's `policy_id` refer to. The API loads every
   `*.yaml` in this directory at boot; malformed files are logged and skipped
-  (boot resilience — see PDR-003 in the audit pack). `domains_allow` /
+  (boot resilience — PDR-003 in the internal audit design pack, not in public
+  clones). `domains_allow` /
   `domains_deny` match the URL's host at label boundaries: an allow entry
   admits the host or its subdomains, a deny entry blocks any host containing
   its labels in sequence (`x.com` doesn't block `fox.com`; `amazon.com` does
@@ -366,7 +373,7 @@ evidence after any search or crawl failed fails with error code
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `CCE_EMBEDDING_ENABLED` | `true` | `false` = keyword-ranking fallback |
+| `CCE_EMBEDDING_ENABLED` | `true` | `false` = length-based ranking fallback |
 | `CCE_EMBEDDING_PROVIDER` | `ollama` | Provider id (only `ollama` implemented) |
 | `CCE_EMBEDDING_MODEL` | `nomic-embed-text-v2-moe` | Model Ollama must serve |
 | `CCE_EMBEDDING_DIMENSIONS` | `768` | Vector size |
@@ -425,7 +432,8 @@ modelled.
 | `CCE_HUMANIZATION_MARKERS_PATH` | unset | Marker-lists file to use (must exist and be valid: known keys, each a list of strings). Unset = `config/humanization_markers.yaml` in the working directory if present, else the lists packaged with cce |
 
 Granular humanization thresholds are deliberately YAML-only (reviewable in
-diffs); env vars exist only for the master switch and the marker path.
+diffs); env vars exist only for the master switch, the marker path and the
+editor's model settings (`CCE_EDITOR_*`, see Per-role model settings).
 
 ### Logging
 
@@ -444,7 +452,8 @@ Discovery ranks crawled evidence semantically: excerpts are embedded via a
 local [Ollama](https://ollama.com) server and scored against the topic with
 cosine similarity (vectors persist in SQLite via sqlite-vec). This is
 **enabled by default** because it is a quality default worth defending
-(PDR-002 in the audit design pack) — but it means a fresh install has a local
+(PDR-002 in the internal audit design pack, not in public clones) — but it
+means a fresh install has a local
 dependency the API keys don't cover.
 
 Setup:
@@ -457,8 +466,10 @@ If the server lives elsewhere, set `CCE_EMBEDDING_BASE_URL`. If you change
 the model, keep `CCE_EMBEDDING_MODEL` and `CCE_EMBEDDING_DIMENSIONS` in sync
 with what the model actually emits.
 
-**Failure mode today:** if Ollama is not reachable you will see a connection
-error (`[Errno 61] Connection refused`) or an "Embedding provider
-unavailable" warning at startup, and ranking quality degrades. If you don't
+**Failure mode today:** if Ollama is not reachable, each discovery run logs an
+"Embedding unavailable (Ollama at <url>), falling back to length-based
+ranking" warning that carries the connection error (`[Errno 61] Connection
+refused`), and ranking quality degrades. If you don't
 want to run Ollama at all, set `CCE_EMBEDDING_ENABLED=false` — discovery
-falls back to keyword ranking and no embedding calls are made.
+falls back to length-based ranking (recency first when the policy prefers
+recent sources) and no embedding calls are made.
