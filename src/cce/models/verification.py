@@ -59,7 +59,11 @@ class PathVerification(BaseModel):
     """The terminal verification outcome for one requested output path.
 
     ``decision`` is the quality gate's call, independent of any publish
-    policy. ``unit_id`` links to ``PublishPackage.units``; it is None when
+    policy. ``iteration``, ``confidence``, ``coverage``, ``feedback`` and
+    ``report`` describe the draft that was kept (``unit_id``): for a path
+    that ended without a pass that is its best-verified draft, which can be
+    an earlier iteration than the one the decision was made at.
+    ``unit_id`` links to ``PublishPackage.units``; it is None when
     the path produced no unit (empty draft, or stopped before a write), and
     then ``report`` is None too.
     """

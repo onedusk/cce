@@ -367,20 +367,78 @@ class TestApplyVerificationScores:
         draft_source to its default; model_copy + with_scores must not."""
         ev = make_evidence(tags=["sleep", "memory"])
         unit = make_content_unit(
+            content=f"Sleep helps memory [ev:{ev.id}].",
             citations=[Citation(evidence_id=ev.id, url=ev.url)],
             draft_source="editor",
             style_scores=_style_scores(humanization_pass=True),
         )
         report = make_verification_report()
+        lookup = {ev.id: ev}
 
-        result = Pipeline._apply_verification_scores(unit, report, {ev.id: ev})
+        result = Pipeline._apply_verification_scores(unit, report, lookup, lookup)
 
         assert result.draft_source == "editor"
         assert result.style_scores == unit.style_scores
         assert result.tags == ["memory", "sleep"]
         assert result.scores.confidence == report.confidence_score
         assert result.scores.coverage == report.pass_rate
-        assert result.scores.source_diversity == unit.scores.source_diversity
+        assert result.scores.source_diversity == 1.0
+
+    def test_citations_are_rebuilt_from_the_markers_in_the_content(self):
+        """COR-13: citations came from the model's citations_used list, which
+        can disagree with the markers the page's footnotes are built from.
+        They now follow the markers: first-appearance order, one per ID, in
+        the canonical ID form, and only IDs the path's evidence holds."""
+        a, b, c, unused = (
+            make_evidence(id=f"ev_{n}", url=f"https://{n}.example/x", tags=[n])
+            for n in ("aaa", "bbb", "ccc", "ddd")
+        )
+        beyond_cap = make_evidence(id="ev_eee", tags=["eee"])
+        content = (
+            "Second source first [ev:ev_bbb]. Bare form [ev_aaa]. No prefix "
+            "[ev:ccc]. Repeated [ev:ev_bbb]. Unknown [ev:ev_zzz]. Beyond the "
+            "path's cap [ev:ev_eee]."
+        )
+        unit = make_content_unit(
+            content=content,
+            # What the model listed: one cited ID missing, one never cited.
+            citations=[
+                Citation(evidence_id=a.id, url=a.url),
+                Citation(evidence_id=unused.id, url=unused.url),
+            ],
+        )
+        path_lookup = {ev.id: ev for ev in (a, b, c, unused)}
+        job_lookup = {**path_lookup, beyond_cap.id: beyond_cap}
+
+        result = Pipeline._apply_verification_scores(
+            unit, make_verification_report(), job_lookup, path_lookup
+        )
+
+        assert result.citations == [
+            Citation(evidence_id=ev.id, url=ev.url) for ev in (b, a, c)
+        ]
+        assert result.tags == ["aaa", "bbb", "ccc"]
+        # 3 of the path's 4 source URLs, as the writer computes it.
+        assert result.scores.source_diversity == 0.75
+        # Markers that don't resolve stay in the content, for the gate and emit.
+        assert result.content == content
+
+    def test_no_marker_means_no_citation_and_zero_diversity(self):
+        ev = make_evidence()
+        unit = make_content_unit(
+            content="No marker here.",
+            citations=[Citation(evidence_id=ev.id, url=ev.url)],
+        )
+        report = make_verification_report()
+
+        result = Pipeline._apply_verification_scores(
+            unit, report, {ev.id: ev}, {ev.id: ev}
+        )
+        no_evidence = Pipeline._apply_verification_scores(unit, report, {}, {})
+
+        assert result.citations == []
+        assert result.scores.source_diversity == 0.0
+        assert no_evidence.scores.source_diversity == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +545,28 @@ class TestBuildSiblingDigest:
         assert "- Eight Dimensions" in digest
         assert "- Curated Resources" in digest
 
+    def test_lists_the_evidence_each_sibling_cites(self):
+        """Later writers are told which evidence is already used, per sibling,
+        in citation order; a sibling that cites nothing gets no such line."""
+        cited = make_content_unit(
+            path="learn",
+            evidence_map=[ClaimMapping(claim="A", evidence_ids=["ev_b"])],
+            citations=[
+                Citation(evidence_id="ev_b", url="https://b.example"),
+                Citation(evidence_id="ev_a", url="https://a.example"),
+            ],
+        )
+        uncited = make_content_unit(
+            path="explore",
+            evidence_map=[ClaimMapping(claim="B", evidence_ids=[])],
+            citations=[],
+        )
+
+        learn, explore = _build_sibling_digest([cited, uncited]).split("\n\n")
+
+        assert learn.endswith("- A\nEvidence it cites: ev_b, ev_a")
+        assert "Evidence it cites" not in explore
+
     def test_multiple_units_each_get_their_own_heading(self):
         u1 = make_content_unit(
             path="learn",
@@ -521,3 +601,30 @@ def test_pipeline_passes_writer_and_verifier_config():
 
     assert pipeline._writer._config == writer_cfg
     assert pipeline._verifier._config == verifier_cfg
+
+
+def test_draft_rank_puts_a_one_sentence_draft_below_a_full_one():
+    """A one-claim draft scores confidence 1.0; ranking on confidence alone
+    would keep it over a full draft with a few flagged claims."""
+    from cce.orchestrator.pipeline import _draft_rank
+
+    def result(iteration: int, confidence: float, **counts: int) -> GateResult:
+        return GateResult(
+            decision=GateDecision.FAIL,
+            confidence=confidence,
+            coverage=0.0,
+            feedback="",
+            report=VerificationReport(**counts),
+            iteration=iteration,
+        )
+
+    full = result(1, 0.85, total_claims=35, supported=30, unsupported=5)
+    stub = result(2, 1.0, total_claims=1, supported=1)
+    cleaner = result(3, 0.9, total_claims=30, supported=28, uncited=2)
+
+    assert max([full, stub, cleaner], key=_draft_rank) is cleaner
+    assert max([full, stub], key=_draft_rank) is full
+    # Equal counts: the higher confidence, then the later iteration.
+    assert _draft_rank(result(2, 0.5, supported=3)) > _draft_rank(
+        result(1, 0.5, supported=3)
+    )

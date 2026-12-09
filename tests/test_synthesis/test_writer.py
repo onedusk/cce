@@ -349,12 +349,15 @@ async def test_write_with_feedback():
     user_msg = llm.calls[0]["messages"][0].content
     assert "VERIFIER FEEDBACK" in user_msg
     assert "Fix claim X" in user_msg
+    # The gap marker is named in the system prompt's form (COR-12).
+    assert "[INSUFFICIENT EVIDENCE: " in user_msg
+    assert "[INSUFFICIENT EVIDENCE]" not in user_msg
 
 
 @pytest.mark.integration
 async def test_write_with_sibling_context_injects_block():
-    """M03: sibling_context produces the prose-level de-dup block, including the
-    'not on citations' clause that protects the citation invariant (ADR-003)."""
+    """M03: sibling_context produces the de-dup block: do not re-explain, prefer
+    evidence the siblings did not cite, and still cite every claim (ADR-003)."""
     ev = make_evidence(id="ev_001")
     raw_json = _make_writer_json()
     llm = MockLLMProvider(
@@ -366,15 +369,20 @@ async def test_write_with_sibling_context_injects_block():
         make_curation_request(),
         [ev],
         "explore",
-        sibling_context="## From the 'learn' article:\n- Loneliness affects 16% of people",
+        sibling_context=(
+            "## From the 'learn' article:\n- Loneliness affects 16% of people"
+            "\nEvidence it cites: ev_001"
+        ),
     )
 
     user_msg = llm.calls[0]["messages"][0].content
     assert "ALREADY COVERED BY SIBLING ARTICLES" in user_msg
     assert "From the 'learn' article" in user_msg
     assert "Loneliness affects 16% of people" in user_msg
-    # The clause that keeps de-dup prose-level, not citation-level.
-    assert "not on citations" in user_msg
+    assert "Evidence it cites: ev_001" in user_msg
+    assert "evidence those articles did not cite first" in user_msg
+    # The clause that protects the citation invariant: reuse beats no citation.
+    assert "every claim still needs its citation" in user_msg
 
 
 @pytest.mark.integration

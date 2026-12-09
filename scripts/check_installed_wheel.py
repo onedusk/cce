@@ -29,7 +29,7 @@ from cce.engine import CurationEngine
 from cce.llm.anthropic import AnthropicProvider
 from cce.llm.base import LLMMessage
 
-MODELS = ("claude-sonnet-4-6", "claude-haiku-4-5", "claude-sonnet-5", "claude-opus-5")
+MODELS = ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5", "claude-opus-5-5")
 
 
 class _Bound(Exception):

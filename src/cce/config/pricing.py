@@ -59,7 +59,7 @@ def load_model_pricing(path: Path | None = None) -> dict[str, ModelPricing]:
 
 def price_for(model: str, pricing: Mapping[str, ModelPricing]) -> ModelPricing | None:
     """The entry for ``model``: its own, or the one for the ID without a
-    trailing snapshot date (``claude-haiku-4-5-20251001``). No prefix
+    trailing ``-YYYYMMDD`` snapshot date. No prefix
     guessing: a newer model must not inherit an older one's price."""
     return pricing.get(model) or pricing.get(_SNAPSHOT_DATE_RE.sub("", model))
 
