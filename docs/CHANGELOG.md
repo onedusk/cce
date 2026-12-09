@@ -14,6 +14,11 @@ Four engine problems a live run surfaced in December 2026, and the move from the
 - `llm.temperature`, `writer.temperature`, `verifier.temperature`, `humanization.editor.temperature` and `CCE_LLM_TEMPERATURE` still load and are ignored for Claude models. They stay for other providers, as does the `temperature` argument of `LLMProvider.complete`.
 - Output on a model that used to take a low temperature (Sonnet 4.6, Haiku 4.5) is now sampled at the API default. There is no replacement setting.
 
+### Fixed: a path that ran out of rewrites kept its last draft, not its best
+- A path that ends without a pass (iterations used up, a review decision, or the token budget) now keeps the draft the verifier rated best, where it kept the last one written. A rewrite can come back worse: one live run kept a 52-word third draft (confidence 0.125) over a 1,661-word first draft (0.843).
+- Drafts are ranked by the claims the verifier supported less the ones it flagged (unsupported, uncited, leakage, conflicts), then by confidence, then the later iteration. Counting claims keeps a one-sentence draft below a full one.
+- The path's `PathVerification` record describes the kept draft: `iteration`, `confidence`, `coverage`, `report` and `feedback` are that draft's, and the feedback says which draft was kept and that the last was set aside. `decision` is still the terminal one, so job statuses do not change. `GateResult.kept` marks the kept draft's result.
+
 ### Changed: Claude 5.x models only; the default model is `claude-sonnet-5-5`
 - `llm.model` defaults to `claude-sonnet-5-5` (was `claude-sonnet-4-6`). A deployment that sets no model moves to it: per-token prices are lower ($2 / $10 per million input / output tokens, against $3 / $15), the tokenizer counts the same text as about 30% more tokens, and thinking is on by default. Re-check `CCE_MAX_TOKENS_PER_JOB` and any `max_tokens` you set: both are measured in tokens and thinking counts against `max_tokens`.
 - The provider's rules for 4.x and older models are removed. `thinking`, `effort` and the output schema are sent to every model as configured, where they used to be left out for Opus 4.5, Haiku 4.5, Sonnet 4.5 and older, and `effort: xhigh` / `max` on Opus 4.5 is no longer a start-up error. A 4.x model ID still loads; what the API rejects for it comes back as the API's error.

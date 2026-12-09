@@ -246,12 +246,14 @@ def _path_verifications(
 ) -> list[PathVerification]:
     """One persisted verification record per requested path (B7).
 
-    Uses the same terminal rule as ``_terminal_decisions``: the gate result
-    with the highest iteration. A path with no gate result (empty draft, or
+    The decision uses the same terminal rule as ``_terminal_decisions``: the
+    gate result with the highest iteration. Everything else describes the
+    draft the path kept: the result marked ``kept`` (``_keep_best_draft``),
+    else the terminal one. A path with no gate result (empty draft, or
     stopped before its first write) records a terminal "fail" with no report;
     when the token budget stopped it, the feedback says so (from the WRITE
     ``StageRecord`` in ``stages``). Built after the loop, so a budget note
-    appended to the terminal result's feedback is captured.
+    appended to the kept result's feedback is captured.
     """
     unit_ids = {u.path: u.id for u in units}
     records: list[PathVerification] = []
@@ -270,20 +272,64 @@ def _path_verifications(
             )
             continue
         terminal = max(group, key=lambda gr: gr.iteration)
+        kept = next((gr for gr in group if gr.kept), terminal)
         records.append(
             PathVerification(
                 path=path,
                 unit_id=unit_ids.get(path),
                 decision=terminal.decision.value,
-                iteration=terminal.iteration,
-                confidence=terminal.confidence,
-                coverage=terminal.coverage,
-                feedback=terminal.feedback,
-                report=terminal.report.to_record(),
+                iteration=kept.iteration,
+                confidence=kept.confidence,
+                coverage=kept.coverage,
+                feedback=kept.feedback,
+                report=kept.report.to_record(),
                 writer_gaps=gaps,
             )
         )
     return records
+
+
+def _draft_rank(gate_result: GateResult) -> tuple[int, float, int]:
+    """Sort key for the drafts of a path that never passed: claims the
+    verifier supported, less the ones it flagged; then its confidence; then
+    the later iteration. Counting claims keeps a one-sentence draft (one
+    supported claim, confidence 1.0) below a full one."""
+    report = gate_result.report
+    flagged = report.unsupported + report.uncited + report.leakage + report.conflicts
+    return (report.supported - flagged, gate_result.confidence, gate_result.iteration)
+
+
+def _keep_best_draft(
+    drafts: list[tuple[ContentUnit, GateResult, list[str]]],
+    stop_note: str,
+    path: str,
+    log: logging.Logger | logging.LoggerAdapter,
+) -> tuple[ContentUnit, list[str]]:
+    """The unit and writer gaps a path keeps when it ends without a pass:
+    those of its best-verified draft (``_draft_rank``), not of the last one.
+
+    A rewrite can come back worse than the draft it replaces. Marks the
+    chosen gate result ``kept`` and, when it is not the last, says so in its
+    feedback, where ``stop_note`` (the budget-stop reason, or "") goes too:
+    that feedback is the one the path's verification record carries.
+    """
+    unit, kept, gaps = max(drafts, key=lambda draft: _draft_rank(draft[1]))
+    last = drafts[-1][1]
+    kept.kept = True
+    if kept is not last:
+        kept.feedback += (
+            f"\nKept the draft of iteration {kept.iteration}: it verified best "
+            f"of the {len(drafts)} drafts written. The last one (iteration "
+            f"{last.iteration}) was set aside."
+        )
+        log.info(
+            "Path '%s': keeping the draft of iteration %d, not the last (%d)",
+            path,
+            kept.iteration,
+            last.iteration,
+        )
+    kept.feedback += stop_note
+    return unit, gaps
 
 
 def _drop_context_duplicates(
@@ -1000,6 +1046,10 @@ class Pipeline:
         # Gaps declared by the write that produced the surviving unit (B7).
         writer_gaps: list[str] = []
         unit: ContentUnit | None = None
+        # Every gated draft with its gate result and gaps: a path that ends
+        # without a pass keeps the best of them (_keep_best_draft).
+        drafts: list[tuple[ContentUnit, GateResult, list[str]]] = []
+        stop_note = ""
 
         gate_config = gate._config
         max_iters = gate_config.max_writer_iterations
@@ -1060,7 +1110,8 @@ class Pipeline:
                         # routes the job to REVIEW_REQUIRED — assert the
                         # invariant instead of re-deriving a decision here.
                         assert gate_results[-1].decision != GateDecision.PASS
-                        gate_results[-1].feedback += (
+                        # Appended to the kept draft's feedback after the loop.
+                        stop_note = (
                             f"\nToken budget exceeded: stopped before iteration "
                             f"{iteration} (spent {spent:,} of {budget:,} tokens). "
                             f"Partial draft kept for review (ADR-003)."
@@ -1195,6 +1246,7 @@ class Pipeline:
             # Gate decision
             gate_result = gate.evaluate(unit, report, iteration, evidence=path_evidence)
             gate_results.append(gate_result)
+            drafts.append((unit, gate_result, writer_gaps))
 
             if gate_result.should_publish:
                 _log.info("Path '%s': PASSED at iteration %d", path, iteration)
@@ -1209,10 +1261,13 @@ class Pipeline:
                 _log.info(
                     "Path '%s': routed to human review at iteration %d", path, iteration
                 )
+                unit, writer_gaps = _keep_best_draft(drafts, stop_note, path, _log)
                 return unit, gate_results, writer_gaps
 
-        # Exhausted iterations without passing
+        # Stopped by the budget or an empty draft, without passing
         _log.info("Path '%s': exhausted %d iterations", path, max_iters)
+        if drafts:
+            unit, writer_gaps = _keep_best_draft(drafts, stop_note, path, _log)
         return unit, gate_results, writer_gaps
 
     # --- _write_verify_loop phase helpers (M07 — bodies lifted verbatim per

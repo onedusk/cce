@@ -121,6 +121,90 @@ async def test_review_package_carries_verdicts_feedback_and_gaps(sqlite_store):
     assert record.report.overall_feedback == "Two figures lack citations."
 
 
+async def test_path_out_of_iterations_keeps_its_best_draft(sqlite_store):
+    """No draft passes and the last rewrite is the worst (one supported claim
+    of eight): the unit, its scores and its record are iteration 1's, and the
+    decision is still the terminal one."""
+    script = [
+        writer_reply(content="First draft [ev:ev_001].", gaps=["A"]),
+        verifier_json(supported=8, total=10, unsupported=2, gaps=0),
+        writer_reply(content="Second draft [ev:ev_001].", gaps=["B"]),
+        verifier_json(supported=7, total=10, unsupported=3, gaps=0),
+        writer_reply(content="Third [ev:ev_001].", gaps=["C"]),
+        verifier_json(supported=1, total=8, unsupported=7, gaps=0),
+    ]
+    result = await _pipeline(sqlite_store, _llm(*script)).run(
+        make_curation_request(), make_source_policy()
+    )
+
+    assert result.job.status == JobStatus.REVIEW_REQUIRED
+    [unit] = result.package.units
+    assert unit.content.startswith("First draft")
+    assert [gr.kept for gr in result.gate_results] == [True, False, False]
+    [record] = result.package.verification
+    assert record.decision == "review"
+    assert record.iteration == 1
+    assert record.unit_id == unit.id
+    assert record.report.supported == 8
+    assert record.confidence == unit.scores.confidence
+    assert record.confidence == result.gate_results[0].confidence
+    assert record.writer_gaps == ["A"]
+    assert "2 claim(s) have citations that don't match" in record.feedback
+    assert "Kept the draft of iteration 1" in record.feedback
+    assert "The last one (iteration 3) was set aside" in record.feedback
+
+
+async def test_last_draft_is_kept_when_it_is_the_best(sqlite_store):
+    script = [
+        writer_reply(content="First draft [ev:ev_001]."),
+        verifier_json(supported=5, total=10, unsupported=5, gaps=0),
+        writer_reply(content="Second draft [ev:ev_001]."),
+        verifier_json(supported=6, total=10, unsupported=4, gaps=0),
+        writer_reply(content="Third draft [ev:ev_001]."),
+        verifier_json(supported=8, total=10, unsupported=2, gaps=0),
+    ]
+    result = await _pipeline(sqlite_store, _llm(*script)).run(
+        make_curation_request(), make_source_policy()
+    )
+
+    [unit] = result.package.units
+    assert unit.content.startswith("Third draft")
+    [record] = result.package.verification
+    assert record.iteration == 3
+    assert "Max iterations (3) reached" in record.feedback
+    assert "Kept the draft" not in record.feedback
+
+
+async def test_budget_note_follows_the_kept_draft(sqlite_store):
+    """The budget stops the path after a worse rewrite: the record is the
+    first draft's and still says why the path stopped."""
+    from tests.test_orchestrator.test_pipeline_budget import (
+        ONE_ITERATION_TOKENS,
+        VERIFIER_USAGE,
+        WRITER_USAGE,
+        _llm_with_usage,
+    )
+
+    llm = _llm_with_usage(
+        (writer_reply(content="First draft [ev:ev_001]."), WRITER_USAGE),
+        (verifier_json(supported=8, total=10, unsupported=2, gaps=0), VERIFIER_USAGE),
+        (writer_reply(content="Second draft [ev:ev_001]."), WRITER_USAGE),
+        (verifier_json(supported=3, total=10, unsupported=7, gaps=0), VERIFIER_USAGE),
+    )
+    result = await _pipeline(
+        sqlite_store, llm, max_tokens_per_job=2 * ONE_ITERATION_TOKENS
+    ).run(make_curation_request(), make_source_policy())
+
+    assert result.job.status == JobStatus.REVIEW_REQUIRED
+    [unit] = result.package.units
+    assert unit.content.startswith("First draft")
+    [record] = result.package.verification
+    assert record.iteration == 1
+    assert record.decision == "fail"
+    assert "Kept the draft of iteration 1" in record.feedback
+    assert "Token budget exceeded: stopped before iteration 3" in record.feedback
+
+
 async def test_pass_package_links_the_record_to_its_unit(sqlite_store):
     result = await _pipeline(
         sqlite_store,
