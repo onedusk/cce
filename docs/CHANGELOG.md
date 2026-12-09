@@ -24,6 +24,11 @@ Four engine problems a live run surfaced in December 2026, and the move from the
 - The package of a cancelled job is read like a FAILED job's: `JobHandle.package()` and `GET /v1/curate/jobs/{id}/package` return it, `cce emit-mdx --job` needs `--force`, and `--all` skips it. The API's DELETE still removes the job and its package.
 - New: `Pipeline.run(on_cancel=...)`, called with the partial `PipelineResult` before the cancellation propagates. `run()` still raises `CancelledError`.
 
+### Changed: later paths are told which evidence earlier paths cited
+- The sibling digest a later path's writer receives now lists, per earlier article, the evidence IDs that article cites, and the writer is asked to build on evidence those articles did not cite before reusing a source. Paths of one job share one evidence pool, and in a live run three articles leaned on the same sources.
+- The pool is unchanged: every path is still shown the same evidence and may cite any of it, and the writer is told to reuse a cited source when nothing else supports a point. This replaces the instruction that the writer may and should cite the same sources.
+- The digest grows by one line per earlier path (one evidence ID per citation), so later paths' writer prompts are slightly longer.
+
 ### Changed: Claude 5.x models only; the default model is `claude-sonnet-5-5`
 - `llm.model` defaults to `claude-sonnet-5-5` (was `claude-sonnet-4-6`). A deployment that sets no model moves to it: per-token prices are lower ($2 / $10 per million input / output tokens, against $3 / $15), the tokenizer counts the same text as about 30% more tokens, and thinking is on by default. Re-check `CCE_MAX_TOKENS_PER_JOB` and any `max_tokens` you set: both are measured in tokens and thinking counts against `max_tokens`.
 - The provider's rules for 4.x and older models are removed. `thinking`, `effort` and the output schema are sent to every model as configured, where they used to be left out for Opus 4.5, Haiku 4.5, Sonnet 4.5 and older, and `effort: xhigh` / `max` on Opus 4.5 is no longer a start-up error. A 4.x model ID still loads; what the API rejects for it comes back as the API's error.

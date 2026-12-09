@@ -545,6 +545,28 @@ class TestBuildSiblingDigest:
         assert "- Eight Dimensions" in digest
         assert "- Curated Resources" in digest
 
+    def test_lists_the_evidence_each_sibling_cites(self):
+        """Later writers are told which evidence is already used, per sibling,
+        in citation order; a sibling that cites nothing gets no such line."""
+        cited = make_content_unit(
+            path="learn",
+            evidence_map=[ClaimMapping(claim="A", evidence_ids=["ev_b"])],
+            citations=[
+                Citation(evidence_id="ev_b", url="https://b.example"),
+                Citation(evidence_id="ev_a", url="https://a.example"),
+            ],
+        )
+        uncited = make_content_unit(
+            path="explore",
+            evidence_map=[ClaimMapping(claim="B", evidence_ids=[])],
+            citations=[],
+        )
+
+        learn, explore = _build_sibling_digest([cited, uncited]).split("\n\n")
+
+        assert learn.endswith("- A\nEvidence it cites: ev_b, ev_a")
+        assert "Evidence it cites" not in explore
+
     def test_multiple_units_each_get_their_own_heading(self):
         u1 = make_content_unit(
             path="learn",

@@ -428,9 +428,10 @@ def _build_sibling_digest(units: list[ContentUnit]) -> str:
     re-ingesting full prose. Kept short — at most 25 claims per sibling — to bound
     the added input-token cost (Stage 1 security plan, ADR-003).
 
-    Prose-level de-duplication only: the digest tells the next writer what NOT to
-    re-explain; it never touches citations or the evidence pool, so later paths
-    remain free to cite the same sources.
+    Each sibling also lists the evidence IDs it cites, so the next writer can
+    build on evidence the earlier paths left unused before reusing a source
+    (the writer prompt asks for that). The evidence pool itself is untouched:
+    every path is shown the same evidence and may cite any of it.
     """
     parts: list[str] = []
     for u in units:
@@ -444,9 +445,14 @@ def _build_sibling_digest(units: list[ContentUnit]) -> str:
                 for ln in u.content.splitlines()
                 if ln.strip().startswith("#")
             ][:25]
-        parts.append(
-            f"## From the '{u.path}' article:\n" + "\n".join(f"- {c}" for c in claims)
+        part = f"## From the '{u.path}' article:\n" + "\n".join(
+            f"- {c}" for c in claims
         )
+        if u.citations:
+            part += "\nEvidence it cites: " + ", ".join(
+                c.evidence_id for c in u.citations
+            )
+        parts.append(part)
     return "\n\n".join(parts)
 
 
@@ -983,9 +989,10 @@ class Pipeline:
         Replaces the prior parallel per-path fan-out (audit P1) with a serial
         loop over ``request.paths`` (learn -> explore -> apply) to enable
         cross-path de-duplication. Before each path a digest of written siblings
-        is built (``_build_sibling_digest``) and threaded into the writer prompt;
-        de-duplication is prose-level only, so citations and the shared evidence
-        pool are untouched.
+        is built (``_build_sibling_digest``) and threaded into the writer prompt:
+        what the siblings covered, and which evidence they cite. The evidence
+        pool is shared and untouched; the writer is asked to prefer evidence
+        the siblings did not cite.
 
         Gate attribution is unaffected: results are still grouped explicitly in
         ``gate_results_by_path``, which feeds the (path, iteration) terminal-
