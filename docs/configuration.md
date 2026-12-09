@@ -423,7 +423,9 @@ prefix matching, so a new model has no price until it is listed. The
 estimate is `null` when any model the job used has no price (never a partial
 sum), and when a provider reports no usage. It is an estimate at list
 prices: batch or negotiated discounts and 1-hour cache writes are not
-modelled.
+modelled. Claude Haiku 5.5 is priced at its rate for prompts up to 100,000
+tokens; a request with a longer prompt costs five times as much, so the
+estimate understates a Haiku 5.5 job whose prompts crossed that line.
 
 ### Publish policy
 

@@ -53,13 +53,15 @@ def test_no_4x_model_is_priced_and_sonnet_5_5_reads_cache_at_its_own_rate():
     assert table["claude-sonnet-5"].cache_read == 0.20
 
 
-def test_haiku_5_5_is_not_priced_so_its_jobs_report_no_estimate():
-    """Its price depends on each request's prompt length, which a per-model
-    usage sum cannot tell, so the packaged table leaves it out."""
-    table = load_model_pricing()
+def test_haiku_5_5_is_priced_at_its_rate_for_prompts_up_to_100k_tokens():
+    """Its prices are five times higher for a prompt over 100,000 tokens. A
+    per-model usage sum cannot tell which requests were, so the estimate
+    uses the lower rate and can understate."""
+    haiku = load_model_pricing()["claude-haiku-5-5"]
 
-    assert price_for("claude-haiku-5-5", table) is None
-    assert estimate_cost_usd({"claude-haiku-5-5": {"input_tokens": 10}}, table) is None
+    assert (haiku.input, haiku.output) == (0.10, 0.50)
+    assert (haiku.cache_write, haiku.cache_read) == (0.125, 0.01)
+    assert haiku.cost_usd(FULL) == pytest.approx(0.735)
 
 
 def test_snapshot_dates_match_and_newer_models_do_not_inherit_a_price():
