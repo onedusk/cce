@@ -14,6 +14,12 @@ Four engine problems a live run surfaced in December 2026, and the move from the
 - `llm.temperature`, `writer.temperature`, `verifier.temperature`, `humanization.editor.temperature` and `CCE_LLM_TEMPERATURE` still load and are ignored for Claude models. They stay for other providers, as does the `temperature` argument of `LLMProvider.complete`.
 - Output on a model that used to take a low temperature (Sonnet 4.6, Haiku 4.5) is now sampled at the API default. There is no replacement setting.
 
+### Changed: Claude 5.x models only; the default model is `claude-sonnet-5-5`
+- `llm.model` defaults to `claude-sonnet-5-5` (was `claude-sonnet-4-6`). A deployment that sets no model moves to it: per-token prices are lower ($2 / $10 per million input / output tokens, against $3 / $15), the tokenizer counts the same text as about 30% more tokens, and thinking is on by default. Re-check `CCE_MAX_TOKENS_PER_JOB` and any `max_tokens` you set: both are measured in tokens and thinking counts against `max_tokens`.
+- The provider's rules for 4.x and older models are removed. `thinking`, `effort` and the output schema are sent to every model as configured, where they used to be left out for Opus 4.5, Haiku 4.5, Sonnet 4.5 and older, and `effort: xhigh` / `max` on Opus 4.5 is no longer a start-up error. A 4.x model ID still loads; what the API rejects for it comes back as the API's error.
+- `thinking: disabled` is now a start-up config error on Sonnet 5.5 (at any effort) and on Haiku 5.5 at effort `xhigh` / `max`, as it already was on Opus 5.5 and the Fable and Mythos models. To get less thinking on these models, lower the effort.
+- The packaged price table drops the 4.x rows (Opus 4.6 / 4.7 / 4.8, Sonnet 4.6, Haiku 4.5), adds Fable 5.2 and Mythos 5.2, and corrects the Sonnet 5.5 cache-read price to $0.10 per million tokens (it said $0.20). A job on a model with no row still reports no cost estimate. Haiku 5.5 has no row on purpose: it is priced by each request's prompt length, which the per-model usage sum cannot tell; add a row in `config/model_pricing.yaml` if your prompts stay on one side of 100,000 tokens.
+
 ## [Unreleased] audit 2026-10-02: low-severity fixes
 
 The 26 low findings of the 2026-10-02 audit (`docs/internal/`, local). Several change behaviour on purpose; each entry says how.

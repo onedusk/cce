@@ -76,7 +76,7 @@ def test_load_config_defaults(monkeypatch):
     config = load_config()
 
     assert config.llm.provider == "anthropic"
-    assert config.llm.model == "claude-sonnet-4-6"
+    assert config.llm.model == "claude-sonnet-5-5"
     assert config.llm.api_key == ""
     assert config.evidence_store.backend == "sqlite"
     assert config.crawl.adapter == "firecrawl"
@@ -89,11 +89,11 @@ def test_load_config_from_yaml(monkeypatch, tmp_path):
     _clear_env(monkeypatch)
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
-        yaml.dump({"llm": {"model": "claude-opus-4-6", "api_key": "yaml-key"}})
+        yaml.dump({"llm": {"model": "claude-opus-5-5", "api_key": "yaml-key"}})
     )
     config = load_config(config_file)
 
-    assert config.llm.model == "claude-opus-4-6"
+    assert config.llm.model == "claude-opus-5-5"
     assert config.llm.api_key == "yaml-key"
 
 
@@ -157,8 +157,8 @@ def test_load_verifier_model(monkeypatch, tmp_path):
     config_file.write_text(yaml.dump({"verifier": {"model": "claude-opus-5"}}))
     assert load_config(config_file).verifier.model == "claude-opus-5"
 
-    monkeypatch.setenv("CCE_VERIFIER_MODEL", "claude-opus-4-8")
-    assert load_config(config_file).verifier.model == "claude-opus-4-8"
+    monkeypatch.setenv("CCE_VERIFIER_MODEL", "claude-opus-5-5")
+    assert load_config(config_file).verifier.model == "claude-opus-5-5"
 
 
 def test_invalid_thinking_mode_rejected(monkeypatch):
@@ -171,11 +171,11 @@ def test_invalid_thinking_mode_rejected(monkeypatch):
 def test_load_config_env_overrides_yaml(monkeypatch, tmp_path):
     _clear_env(monkeypatch)
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(yaml.dump({"llm": {"model": "claude-haiku-4-5-20251001"}}))
-    monkeypatch.setenv("CCE_LLM_MODEL", "claude-opus-4-6")
+    config_file.write_text(yaml.dump({"llm": {"model": "claude-haiku-5-5-20251001"}}))
+    monkeypatch.setenv("CCE_LLM_MODEL", "claude-opus-5-5")
 
     config = load_config(config_file)
-    assert config.llm.model == "claude-opus-4-6"  # env var wins
+    assert config.llm.model == "claude-opus-5-5"  # env var wins
 
 
 def test_load_config_env_var_fallback_chain(monkeypatch):
