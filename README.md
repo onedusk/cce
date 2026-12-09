@@ -10,17 +10,18 @@ The engine discovers sources, extracts verbatim evidence with provenance, synthe
 flowchart TD
     Req([CurationRequest]) --> Policy[Source Policy]
     Policy --> Disc[Discover + Extract]
-    Disc --> Rank[Embedding Ranking<br/><sub>Ollama + sqlite-vec</sub>]
-    Rank --> Filt[Date + Reputation Filters]
-    Filt --> Tag[Taxonomy Tagging]
+    Disc --> Filt[Date + Reputation Filters]
+    Filt --> Rank[Embedding Ranking<br/><sub>Ollama + sqlite-vec</sub>]
+    Rank --> Tag[Taxonomy Tagging]
     Tag --> Store[(Evidence Store)]
 
     Store --> Fork{{Per-path loop<br/>learn · explore · apply}}
     Fork --> Writer[Writer<br/><sub>evidence-constrained draft</sub>]
     Writer -->|humanization<br/>enabled| Scorer[Scorer<br/><sub>7 style metrics</sub>]
-    Scorer --> Editor[Editor<br/><sub>citation-preserving rewrite</sub>]
-    Editor --> Implied[Implied-Claim Checker<br/><sub>contrastive-frame audit</sub>]
-    Implied --> Verifier
+    Scorer -->|draft flagged| Implied[Implied-Claim Checker<br/><sub>contrastive-frame audit</sub>]
+    Implied --> Editor[Editor<br/><sub>citation-preserving rewrite</sub>]
+    Editor --> Verifier
+    Scorer -->|draft passes| Verifier
     Writer -.->|humanization<br/>disabled| Verifier[Verifier<br/><sub>trust-weighted fact-check</sub>]
 
     Verifier --> Gate{Quality Gate}
@@ -51,6 +52,7 @@ src/cce/
   jobs/             # Job store (lifecycle state, stage records)
   output/           # Publish-package writer + MDX emitter
   api/              # REST API via FastAPI
+  components.py     # Single wiring authority (builds the component graph + Pipeline)
   engine.py         # CurationEngine facade (embedded/remote mode dispatch)
   cli.py            # `cce` CLI (curate, batch, status, jobs, validate, emit-mdx, api)
   logging_config.py # JSON/plain log formatter + request-id contextvar
@@ -88,7 +90,7 @@ src/cce/
 - **Ollama** -- local embedding generation (nomic-embed-text-v2-moe)
 - **Anthropic Claude** -- LLM provider for writer and verifier
 - **Firecrawl** -- crawl adapter for source discovery
-- **pytest** -- async test suite (~700 tests, 90% coverage floor)
+- **pytest** -- async test suite (1,500+ tests, 92% coverage floor)
 
 ## Quick Start
 
@@ -130,7 +132,7 @@ The `scripts/` directory contains older runners and research artifacts -- see `s
 
 ### Embeddings (optional but on by default)
 
-Semantic evidence ranking expects a local [Ollama](https://ollama.com) server. Install Ollama, run `ollama serve`, and pull the expected model: `ollama pull nomic-embed-text-v2-moe` (served at `http://localhost:11434`). To run without it, set `CCE_EMBEDDING_ENABLED=false` in `.env` -- discovery falls back to keyword ranking.
+Semantic evidence ranking expects a local [Ollama](https://ollama.com) server. Install Ollama, run `ollama serve`, and pull the expected model: `ollama pull nomic-embed-text-v2-moe` (served at `http://localhost:11434`). To run without it, set `CCE_EMBEDDING_ENABLED=false` in `.env` -- discovery falls back to length-based ranking.
 
 ## Configuration
 
