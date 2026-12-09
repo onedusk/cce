@@ -114,29 +114,8 @@ async def test_system_prompt_passed(mock_cls: MagicMock) -> None:
 
 
 @patch("cce.llm.anthropic.anthropic.AsyncAnthropic")
-async def test_temperature_override(mock_cls: MagicMock) -> None:
-    """Explicit temperature overrides the config default."""
-    mock_client = MagicMock()
-    route_stream_to_create(mock_client)
-    mock_client.messages.create = AsyncMock(return_value=_mock_response())
-    mock_cls.return_value = mock_client
-
-    config = _config()
-    assert config.temperature == 0.5  # sanity check
-
-    provider = AnthropicProvider(config)
-    await provider.complete(
-        [LLMMessage(role="user", content="Hi")],
-        temperature=0.9,
-    )
-
-    call_kwargs = mock_client.messages.create.call_args[1]
-    assert call_kwargs["extra_body"]["temperature"] == 0.9
-
-
-@patch("cce.llm.anthropic.anthropic.AsyncAnthropic")
 async def test_config_defaults_used(mock_cls: MagicMock) -> None:
-    """When no overrides are given, temp and max_tokens come from config."""
+    """When no overrides are given, max_tokens and model come from config."""
     mock_client = MagicMock()
     route_stream_to_create(mock_client)
     mock_client.messages.create = AsyncMock(return_value=_mock_response())
@@ -149,45 +128,42 @@ async def test_config_defaults_used(mock_cls: MagicMock) -> None:
     )
 
     call_kwargs = mock_client.messages.create.call_args[1]
-    assert call_kwargs["extra_body"]["temperature"] == config.temperature
     assert call_kwargs["max_tokens"] == config.max_tokens
     assert call_kwargs["model"] == config.model
 
 
 @pytest.mark.parametrize(
-    ("model", "sends_temperature"),
+    "model",
     [
-        ("claude-sonnet-4-6", True),
-        ("claude-opus-4-6", True),
-        ("claude-haiku-4-5", True),
-        ("claude-sonnet-4-5", True),
-        ("claude-sonnet-5", False),
-        ("claude-opus-5", False),
-        ("claude-opus-5-5", False),
-        ("claude-opus-4-7", False),
-        ("claude-opus-4-8", False),
-        ("claude-fable-5-1", False),
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
     ],
 )
+@pytest.mark.parametrize("thinking", ["adaptive", None])
 @pytest.mark.parametrize("explicit_temperature", [0.3, None])
 @patch("cce.llm.anthropic.anthropic.AsyncAnthropic")
-async def test_sampling_params_follow_model_capability(
+async def test_temperature_is_never_sent(
     mock_cls: MagicMock,
     explicit_temperature: float | None,
+    thinking: str | None,
     model: str,
-    sends_temperature: bool,
 ) -> None:
-    """B1: temperature is sent only to models that accept sampling params.
-
-    Covers both the caller-supplied value and the LLMConfig fallback (None),
-    so the rule applies to the final kwarg, not just the caller's value.
-    """
+    """API version 2026-10-21 (the SDK 2.x default) answers any request that
+    carries `temperature` with a 400, on every model and at any value. No
+    request carries it: not as a keyword, not through extra_body, whether
+    the caller passed one or only the config holds one."""
     mock_client = MagicMock()
     route_stream_to_create(mock_client)
     mock_client.messages.create = AsyncMock(return_value=_mock_response())
     mock_cls.return_value = mock_client
 
-    config = _config().model_copy(update={"model": model})
+    config = _config().model_copy(update={"model": model, "thinking": thinking})
+    assert config.temperature == 0.5  # the config still holds one
     provider = AnthropicProvider(config)
     await provider.complete(
         [LLMMessage(role="user", content="Hi")],
@@ -196,17 +172,9 @@ async def test_sampling_params_follow_model_capability(
 
     call_kwargs = mock_client.messages.create.call_args[1]
     assert call_kwargs["model"] == model
-    if sends_temperature:
-        expected = (
-            explicit_temperature
-            if explicit_temperature is not None
-            else config.temperature
-        )
-        assert call_kwargs["extra_body"]["temperature"] == expected
-    else:
-        assert "extra_body" not in call_kwargs
-        assert "temperature" not in call_kwargs
-        assert "top_p" not in call_kwargs
+    assert "extra_body" not in call_kwargs
+    for name in ("temperature", "top_p", "top_k"):
+        assert name not in call_kwargs
 
 
 @pytest.mark.parametrize(
@@ -304,33 +272,6 @@ async def test_thinking_and_effort_omitted_by_default(
     call_kwargs = mock_client.messages.create.call_args[1]
     assert "thinking" not in call_kwargs
     assert "output_config" not in call_kwargs
-
-
-@pytest.mark.parametrize(
-    ("thinking", "sends_temperature"),
-    [("adaptive", False), ("disabled", True), (None, True)],
-)
-@patch("cce.llm.anthropic.anthropic.AsyncAnthropic")
-async def test_adaptive_thinking_drops_temperature_on_4_6(
-    mock_cls: MagicMock, thinking: str | None, sends_temperature: bool
-) -> None:
-    """With thinking on, the API rejects any temperature but 1 even on the
-    4.6 models (live 400, 2026-09-23), so the provider omits it there too."""
-    mock_client = MagicMock()
-    route_stream_to_create(mock_client)
-    mock_client.messages.create = AsyncMock(return_value=_mock_response())
-    mock_cls.return_value = mock_client
-
-    config = _config().model_copy(
-        update={"model": "claude-sonnet-4-6", "thinking": thinking}
-    )
-    await AnthropicProvider(config).complete(
-        [LLMMessage(role="user", content="Hi")], temperature=0.2
-    )
-
-    call_kwargs = mock_client.messages.create.call_args[1]
-    assert ("extra_body" in call_kwargs) is sends_temperature
-    assert "temperature" not in call_kwargs
 
 
 @patch("cce.llm.anthropic.anthropic.AsyncAnthropic")
@@ -714,10 +655,9 @@ async def test_failed_model_lookup_is_retried_on_the_next_call(
 async def test_request_keywords_are_ones_the_installed_sdk_accepts(
     mock_cls: MagicMock, model: str
 ) -> None:
-    """Audit OPS-01: SDK 1.x has no `temperature` keyword, so every call on a
-    model that takes sampling params raised TypeError before any request. The
-    request must bind to the real `messages.stream` signature on whichever SDK
-    is installed, with temperature carried in extra_body."""
+    """Audit OPS-01: SDK 1.x has no `temperature` keyword, so every call that
+    passed one raised TypeError before any request. The request must bind to
+    the real `messages.stream` signature on whichever SDK is installed."""
     import inspect
 
     from anthropic.resources.messages import AsyncMessages
@@ -738,8 +678,7 @@ async def test_request_keywords_are_ones_the_installed_sdk_accepts(
     call_kwargs = mock_client.messages.create.call_args[1]
     inspect.signature(AsyncMessages.stream).bind(None, **call_kwargs)
     assert "temperature" not in call_kwargs
-    if model in ("claude-sonnet-4-6", "claude-haiku-4-5"):
-        assert call_kwargs["extra_body"] == {"temperature": 0.1}
+    assert "extra_body" not in call_kwargs
 
 
 @patch("cce.llm.anthropic.anthropic.AsyncAnthropic")

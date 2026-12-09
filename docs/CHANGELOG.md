@@ -5,6 +5,15 @@ All notable changes to the Content Curation Engine (CCE).
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] live-run fixes; Claude 5.x models
+
+Four engine problems a live run surfaced in December 2026, and the move from the Claude 4.x models to the 5.x ones.
+
+### Fixed: every call on the default model failed with a 400 on `temperature`
+- The Anthropic provider no longer sends `temperature`, on any model. Anthropic API version `2026-10-21`, which SDK 2.x sends by default, rejects the parameter on every model at any value (`temperature: Extra inputs are not permitted`); the lockfile had moved to SDK 2.6.0, so the first writer call of a job on `claude-sonnet-4-6` failed.
+- `llm.temperature`, `writer.temperature`, `verifier.temperature`, `humanization.editor.temperature` and `CCE_LLM_TEMPERATURE` still load and are ignored for Claude models. They stay for other providers, as does the `temperature` argument of `LLMProvider.complete`.
+- Output on a model that used to take a low temperature (Sonnet 4.6, Haiku 4.5) is now sampled at the API default. There is no replacement setting.
+
 ## [Unreleased] audit 2026-10-02: low-severity fixes
 
 The 26 low findings of the 2026-10-02 audit (`docs/internal/`, local). Several change behaviour on purpose; each entry says how.

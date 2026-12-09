@@ -33,8 +33,7 @@ class LLMConfig(BaseModel):
         le=2.0,
         description=(
             "Lower = more deterministic. Writer and verifier may override. "
-            "Not sent to models that reject sampling params (Opus 4.7+, "
-            "Sonnet 5) — B1."
+            "Never sent to Claude: the API rejects sampling parameters."
         ),
     )
     max_tokens: int | None = Field(
@@ -112,7 +111,7 @@ class WriterConfig(RoleLLMSettings):
         le=2.0,
         description=(
             "Low for factual consistency; do not increase without testing. "
-            "Ignored on models that reject sampling params (B1)."
+            "Never sent to Claude: the API rejects sampling parameters."
         ),
     )
 
@@ -135,8 +134,8 @@ class VerifierConfig(RoleLLMSettings):
         ge=0.0,
         le=2.0,
         description=(
-            "Very low for consistent judgment; do not increase. Ignored on "
-            "models that reject sampling params (B1)."
+            "Very low for consistent judgment; do not increase. Never sent "
+            "to Claude: the API rejects sampling parameters."
         ),
     )
     max_tokens: int | None = Field(
@@ -407,7 +406,10 @@ class EditorConfig(RoleLLMSettings):
         default=0.4,
         ge=0.0,
         le=2.0,
-        description="Higher than writer (0.2). Style work benefits from variance.",
+        description=(
+            "Higher than writer (0.2). Style work benefits from variance. "
+            "Never sent to Claude: the API rejects sampling parameters."
+        ),
     )
     max_words_drift_pct: float = Field(
         default=0.10,
