@@ -383,7 +383,7 @@ def make_engine_config(**overrides: Any) -> EngineConfig:
     defaults: dict[str, Any] = {
         "llm": LLMConfig(
             provider="anthropic",
-            model="claude-sonnet-4-6",
+            model="claude-sonnet-5-5",
             api_key="test-api-key",
             temperature=0.2,
             max_tokens=4096,

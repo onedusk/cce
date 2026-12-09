@@ -154,10 +154,11 @@ class Writer:
                 computing it here (backward-compat for direct callers).
             sibling_context: Optional digest of points already covered by
                 sibling paths written earlier in the same topic run (M03,
-                ADR-003). When set, the writer is told to build on rather than
-                re-explain those points; de-duplication is PROSE-level, not
-                citation-level — later paths may and should cite shared
-                sources. None -> omit the block entirely (first path / direct
+                ADR-003), with the evidence IDs each one cites. When set, the
+                writer is told to build on rather than re-explain those
+                points, and to prefer evidence the siblings did not cite; a
+                shared source may still be cited for a new point.
+                None -> omit the block entirely (first path / direct
                 callers).
         """
         # Pinned context (B11) is citable and comes first; the pipeline already
@@ -213,10 +214,11 @@ You have {len(evidence)} evidence excerpts to work with.
             user_prompt += f"""
 === ALREADY COVERED BY SIBLING ARTICLES (do not re-explain) ===
 The reader will have read these companion articles. Do NOT re-explain or reword \
-the points below — add new framing, dimensions, or actions instead. You MAY and \
-SHOULD cite the same sources where they support your new points; the constraint is \
-on repeated PROSE, not on citations. Citing a shared source for a genuinely new \
-point is correct.
+the points below — add new framing, dimensions, or actions instead. Each article \
+also lists the evidence IDs it cites. Build your points on evidence those articles \
+did not cite first, so the articles do not all rest on the same sources. When only \
+an already-cited source supports a new point, cite it again: a shared source for a \
+genuinely new point is correct, and every claim still needs its citation.
 {defang(sibling_context)}
 === END SIBLING CONTEXT ===
 """

@@ -135,9 +135,13 @@ async def test_later_paths_receive_sibling_digest(sqlite_store):
     explore_prompt = next(t for p, _, t in llm.writer_calls if p == "explore")
     assert "From the 'learn' article" in explore_prompt
     assert "Draft claim" in explore_prompt
-    # Prose-level only: the block tells the writer it may still cite shared
-    # sources (citation invariant preserved — ADR-003).
-    assert "not on citations" in explore_prompt
+    # It also lists the evidence 'learn' cites, and the block asks for other
+    # evidence first while keeping the citation invariant (ADR-003).
+    [learn] = [u for u in result.package.units if u.path == "learn"]
+    cited = ", ".join(c.evidence_id for c in learn.citations)
+    assert cited and f"Evidence it cites: {cited}" in explore_prompt
+    assert "evidence those articles did not cite first" in explore_prompt
+    assert "every claim still needs its citation" in explore_prompt
 
     # By the third path, the digest has accumulated both prior siblings.
     apply_prompt = next(t for p, _, t in llm.writer_calls if p == "apply")

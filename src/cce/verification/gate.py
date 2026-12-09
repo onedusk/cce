@@ -78,6 +78,9 @@ class GateResult:
     )
     report: VerificationReport
     iteration: int  # which writer-verifier loop iteration this is
+    # Set by the pipeline on the result whose draft a path kept when it ended
+    # without a pass: the best-verified draft, not always the last one.
+    kept: bool = False
 
     @property
     def should_rewrite(self) -> bool:

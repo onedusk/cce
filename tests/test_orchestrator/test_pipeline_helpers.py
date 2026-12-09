@@ -545,6 +545,28 @@ class TestBuildSiblingDigest:
         assert "- Eight Dimensions" in digest
         assert "- Curated Resources" in digest
 
+    def test_lists_the_evidence_each_sibling_cites(self):
+        """Later writers are told which evidence is already used, per sibling,
+        in citation order; a sibling that cites nothing gets no such line."""
+        cited = make_content_unit(
+            path="learn",
+            evidence_map=[ClaimMapping(claim="A", evidence_ids=["ev_b"])],
+            citations=[
+                Citation(evidence_id="ev_b", url="https://b.example"),
+                Citation(evidence_id="ev_a", url="https://a.example"),
+            ],
+        )
+        uncited = make_content_unit(
+            path="explore",
+            evidence_map=[ClaimMapping(claim="B", evidence_ids=[])],
+            citations=[],
+        )
+
+        learn, explore = _build_sibling_digest([cited, uncited]).split("\n\n")
+
+        assert learn.endswith("- A\nEvidence it cites: ev_b, ev_a")
+        assert "Evidence it cites" not in explore
+
     def test_multiple_units_each_get_their_own_heading(self):
         u1 = make_content_unit(
             path="learn",
@@ -579,3 +601,30 @@ def test_pipeline_passes_writer_and_verifier_config():
 
     assert pipeline._writer._config == writer_cfg
     assert pipeline._verifier._config == verifier_cfg
+
+
+def test_draft_rank_puts_a_one_sentence_draft_below_a_full_one():
+    """A one-claim draft scores confidence 1.0; ranking on confidence alone
+    would keep it over a full draft with a few flagged claims."""
+    from cce.orchestrator.pipeline import _draft_rank
+
+    def result(iteration: int, confidence: float, **counts: int) -> GateResult:
+        return GateResult(
+            decision=GateDecision.FAIL,
+            confidence=confidence,
+            coverage=0.0,
+            feedback="",
+            report=VerificationReport(**counts),
+            iteration=iteration,
+        )
+
+    full = result(1, 0.85, total_claims=35, supported=30, unsupported=5)
+    stub = result(2, 1.0, total_claims=1, supported=1)
+    cleaner = result(3, 0.9, total_claims=30, supported=28, uncited=2)
+
+    assert max([full, stub, cleaner], key=_draft_rank) is cleaner
+    assert max([full, stub], key=_draft_rank) is full
+    # Equal counts: the higher confidence, then the later iteration.
+    assert _draft_rank(result(2, 0.5, supported=3)) > _draft_rank(
+        result(1, 0.5, supported=3)
+    )

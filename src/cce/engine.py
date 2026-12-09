@@ -99,6 +99,9 @@ async def run_pipeline_task(
     write still fails, the run's own status and error are written once more;
     only a run that did not fail and whose package could not be stored is
     recorded FAILED (``pipeline_error`` at ``publish``, stage records kept).
+    A cancelled run (``cancel()``, ``close()``, a caller giving up after a
+    wait timeout) is recorded CANCELLED with the stage records it had and,
+    like a FAILED one, a package of the paths that had finished.
 
     ``on_error`` receives the exception that failed the run, in memory, before
     the terminal status is stored (embedded mode hands it to the JobHandle).
@@ -109,6 +112,8 @@ async def run_pipeline_task(
     # True once the run's own status and error, now on `job`, are true as
     # stored: at once for a FAILED run, else when its package is stored.
     finished = False
+    # What a cancelled run had produced, handed over by the pipeline.
+    cancelled: list[PipelineResult] = []
     try:
         async with semaphore:
             job = await job_store.get_job(job_id)
@@ -117,7 +122,9 @@ async def run_pipeline_task(
             job.status = JobStatus.RUNNING
             await job_store.update_job(job)
 
-            result = await pipeline.run(request, policy, job_id=job_id)
+            result = await pipeline.run(
+                request, policy, job_id=job_id, on_cancel=cancelled.append
+            )
             if on_error is not None and result.error is not None:
                 on_error(result.error)
 
@@ -143,6 +150,17 @@ async def run_pipeline_task(
         if job:
             job.status = JobStatus.CANCELLED
             job.completed_at = datetime.now(UTC)
+            if cancelled:
+                job.stages = cancelled[0].job.stages
+                if cancelled[0].package:
+                    package = cancelled[0].package.model_copy(update={"job_id": job_id})
+                    try:
+                        await _store_write(job_store.store_package, job_id, package)
+                    except Exception:
+                        logger.exception(
+                            "Job %s: the cancelled run's package was not stored",
+                            job_id,
+                        )
             await job_store.update_job(job)
         raise
     except Exception as e:

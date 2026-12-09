@@ -5,6 +5,36 @@ All notable changes to the Content Curation Engine (CCE).
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] live-run fixes; Claude 5.x models
+
+Four engine problems a live run surfaced in December 2026, and the move from the Claude 4.x models to the 5.x ones.
+
+### Fixed: every call on the default model failed with a 400 on `temperature`
+- The Anthropic provider no longer sends `temperature`, on any model. Anthropic API version `2026-10-21`, which SDK 2.x sends by default, rejects the parameter on every model at any value (`temperature: Extra inputs are not permitted`); the lockfile had moved to SDK 2.6.0, so the first writer call of a job on `claude-sonnet-4-6` failed.
+- `llm.temperature`, `writer.temperature`, `verifier.temperature`, `humanization.editor.temperature` and `CCE_LLM_TEMPERATURE` still load and are ignored for Claude models. They stay for other providers, as does the `temperature` argument of `LLMProvider.complete`.
+- Output on a model that used to take a low temperature (Sonnet 4.6, Haiku 4.5) is now sampled at the API default. There is no replacement setting.
+
+### Fixed: a path that ran out of rewrites kept its last draft, not its best
+- A path that ends without a pass (iterations used up, a review decision, or the token budget) now keeps the draft the verifier rated best, where it kept the last one written. A rewrite can come back worse: one live run kept a 52-word third draft (confidence 0.125) over a 1,661-word first draft (0.843).
+- Drafts are ranked by the claims the verifier supported less the ones it flagged (unsupported, uncited, leakage, conflicts), then by confidence, then the later iteration. Counting claims keeps a one-sentence draft below a full one. The ranking reads the verifier's counts only: a draft the gate also faulted for an unresolved citation marker or footnote syntax can still be the one kept. The path is in review either way and the kept draft's feedback names those faults.
+- The path's `PathVerification` record describes the kept draft: `iteration`, `confidence`, `coverage`, `report` and `feedback` are that draft's, and the feedback says which draft was kept and that the last was set aside. `decision` is still the terminal one, so job statuses do not change. `GateResult.kept` marks the kept draft's result.
+
+### Fixed: a cancelled or timed-out job kept nothing
+- A run cancelled while in progress is still recorded CANCELLED, and now keeps its stage records (with their token counts) and a package of the paths that had finished, as a FAILED run does. It used to be left with no stage records and no package: a caller whose `JobHandle.wait()` timed out and who then closed the engine lost every article the run had already written and verified. This covers `JobHandle.cancel()`, `CurationEngine.close()`, `cce curate` at `--timeout` and an API shutdown past its grace period.
+- The package of a cancelled job is read like a FAILED job's: `JobHandle.package()` and `GET /v1/curate/jobs/{id}/package` return it, `cce emit-mdx --job` needs `--force`, and `--all` skips it. The API's DELETE still removes the job and its package.
+- New: `Pipeline.run(on_cancel=...)`, called with the partial `PipelineResult` before the cancellation propagates. `run()` still raises `CancelledError`.
+
+### Changed: later paths are told which evidence earlier paths cited
+- The sibling digest a later path's writer receives now lists, per earlier article, the evidence IDs that article cites, and the writer is asked to build on evidence those articles did not cite before reusing a source. Paths of one job share one evidence pool, and in a live run three articles leaned on the same sources.
+- The pool is unchanged: every path is still shown the same evidence and may cite any of it, and the writer is told to reuse a cited source when nothing else supports a point. This replaces the instruction that the writer may and should cite the same sources.
+- The digest grows by one line per earlier path (one evidence ID per citation), so later paths' writer prompts are slightly longer.
+
+### Changed: Claude 5.x models only; the default model is `claude-sonnet-5-5`
+- `llm.model` defaults to `claude-sonnet-5-5` (was `claude-sonnet-4-6`). A deployment that sets no model moves to it: per-token prices are lower ($2 / $10 per million input / output tokens, against $3 / $15), the tokenizer counts the same text as about 30% more tokens, and thinking is on by default. Re-check `CCE_MAX_TOKENS_PER_JOB` and any `max_tokens` you set: both are measured in tokens and thinking counts against `max_tokens`.
+- The provider's rules for 4.x and older models are removed. `thinking`, `effort` and the output schema are sent to every model as configured, where they used to be left out for Opus 4.5, Haiku 4.5, Sonnet 4.5 and older, and `effort: xhigh` / `max` on Opus 4.5 is no longer a start-up error. A 4.x model ID still loads; what the API rejects for it comes back as the API's error.
+- `thinking: disabled` is now a start-up config error on Sonnet 5.5 (at any effort) and on Haiku 5.5 at effort `xhigh` / `max`, as it already was on Opus 5.5 and the Fable and Mythos models. To get less thinking on these models, lower the effort.
+- The packaged price table drops the 4.x rows (Opus 4.6 / 4.7 / 4.8, Sonnet 4.6, Haiku 4.5), adds Fable 5.2 and Mythos 5.2, and corrects the Sonnet 5.5 cache-read price to $0.10 per million tokens (it said $0.20). A job on a model with no row still reports no cost estimate. Haiku 5.5 is added at its rate for prompts up to 100,000 tokens ($0.10 / $0.50). A request with a longer prompt costs five times as much and the per-model usage sum cannot tell which requests were, so the estimate understates a Haiku 5.5 job whose prompts crossed that line.
+
 ## [Unreleased] audit 2026-10-02: low-severity fixes
 
 The 26 low findings of the 2026-10-02 audit (`docs/internal/`, local). Several change behaviour on purpose; each entry says how.

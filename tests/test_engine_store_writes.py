@@ -32,7 +32,7 @@ class _Finished:
         self._error = error
         self._exc = exc
 
-    async def run(self, request, policy, *, job_id):
+    async def run(self, request, policy, *, job_id, on_cancel=None):
         now = datetime.now(UTC)
         job = Job(
             id=job_id,
@@ -234,7 +234,7 @@ async def test_write_back_survives_a_lock_held_past_the_busy_timeout(
     holder = sqlite3.connect(tmp_path / "test_jobs.db", isolation_level=None)
 
     class _FinishedUnderLock(_Finished):
-        async def run(self, request, policy, *, job_id):
+        async def run(self, request, policy, *, job_id, on_cancel=None):
             holder.execute("BEGIN IMMEDIATE")
             holder.execute("UPDATE jobs SET topic = topic")
             return await super().run(request, policy, job_id=job_id)

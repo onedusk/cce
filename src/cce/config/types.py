@@ -23,7 +23,7 @@ class LLMConfig(BaseModel):
         default="anthropic", description="LLM provider: anthropic, openai"
     )
     model: str = Field(
-        default="claude-sonnet-4-6",
+        default="claude-sonnet-5-5",
         description="Model identifier",
     )
     api_key: str = Field(description="API key (loaded from env var)")
@@ -33,8 +33,7 @@ class LLMConfig(BaseModel):
         le=2.0,
         description=(
             "Lower = more deterministic. Writer and verifier may override. "
-            "Not sent to models that reject sampling params (Opus 4.7+, "
-            "Sonnet 5) — B1."
+            "Never sent to Claude: the API rejects sampling parameters."
         ),
     )
     max_tokens: int | None = Field(
@@ -43,8 +42,8 @@ class LLMConfig(BaseModel):
         description=(
             "Max tokens per LLM call, thinking included. None = the model's "
             "maximum output, read from the Anthropic Models API once per "
-            "process (128000 on the 4.6 and 5.x models, 64000 on the 4.5 "
-            "ones), or 21000 if that lookup fails. Requests are streamed, so "
+            "process (128000 on the 5.x models), or 21000 if that lookup "
+            "fails. Requests are streamed, so "
             "the SDK's ~21,333 non-streaming ceiling no longer applies. On "
             "current models thinking counts against this cap; a reply that "
             "hits it raises IncompleteResponseError."
@@ -54,23 +53,20 @@ class LLMConfig(BaseModel):
         default=None,
         description=(
             "Thinking mode sent as `thinking: {type: ...}` (B2). None = omit "
-            "the param and take the model default (Sonnet 5 / Opus 5 think "
-            "adaptively; 4.6 models do not think). Never sent to models "
-            "without adaptive thinking (Opus 4.5, Haiku 4.5 and older). "
-            "Otherwise passed through as set, except `disabled` on Fable 5 / "
-            "Opus 5.5, or on Opus 5 at effort xhigh/max, which the API "
-            "rejects: that raises ConfigError when the provider is built."
+            "the param and take the model default (the 5.x models think "
+            "adaptively). Passed through as set, except `disabled` on the "
+            "Fable 5.x / Mythos 5.x models, Opus 5.5 and Sonnet 5.5, or on "
+            "Opus 5 / Haiku 5.5 at effort xhigh/max, which the API rejects: "
+            "that raises ConfigError when the provider is built."
         ),
     )
     effort: Literal["low", "medium", "high", "xhigh", "max"] | None = Field(
         default=None,
         description=(
             "Sent as `output_config.effort` (B2). None = omit (model "
-            "default, `high` on most models). Sent to Opus 4.5 and the 4.6 "
-            "and later models; omitted on Haiku 4.5 / Sonnet 4.5 and older. "
-            "Opus 4.5 takes only low/medium/high (others raise ConfigError), and `xhigh` needs Opus "
-            "4.7+ / Sonnet 5 (the API rejects it on the 4.6 models). "
-            "Lowering effort is the lever when thinking crowds out the reply."
+            "default: `high` on Sonnet 5.5, `medium` on Opus 5.5 and Haiku "
+            "5.5). Lowering effort is the lever when thinking crowds out the "
+            "reply."
         ),
     )
 
@@ -112,7 +108,7 @@ class WriterConfig(RoleLLMSettings):
         le=2.0,
         description=(
             "Low for factual consistency; do not increase without testing. "
-            "Ignored on models that reject sampling params (B1)."
+            "Never sent to Claude: the API rejects sampling parameters."
         ),
     )
 
@@ -127,7 +123,8 @@ class VerifierConfig(RoleLLMSettings):
             "don't share blind spots (B3). None = the verifier uses "
             "LLMConfig.model. Credentials and the other LLMConfig settings "
             "are inherited, including thinking/effort, so those must also be "
-            "valid for this model (e.g. effort xhigh fails on a 4.6 verifier)."
+            "valid for this model (e.g. thinking disabled fails on an Opus 5.5 "
+            "verifier)."
         ),
     )
     temperature: float = Field(
@@ -135,8 +132,8 @@ class VerifierConfig(RoleLLMSettings):
         ge=0.0,
         le=2.0,
         description=(
-            "Very low for consistent judgment; do not increase. Ignored on "
-            "models that reject sampling params (B1)."
+            "Very low for consistent judgment; do not increase. Never sent "
+            "to Claude: the API rejects sampling parameters."
         ),
     )
     max_tokens: int | None = Field(
@@ -407,7 +404,10 @@ class EditorConfig(RoleLLMSettings):
         default=0.4,
         ge=0.0,
         le=2.0,
-        description="Higher than writer (0.2). Style work benefits from variance.",
+        description=(
+            "Higher than writer (0.2). Style work benefits from variance. "
+            "Never sent to Claude: the API rejects sampling parameters."
+        ),
     )
     max_words_drift_pct: float = Field(
         default=0.10,

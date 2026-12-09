@@ -42,16 +42,16 @@ WRITER = (
     {"input_tokens": 1000, "output_tokens": 2000, "cache_creation_input_tokens": 3000},
 )
 TOPIC = ("claude-sonnet-5", {"input_tokens": 100, "output_tokens": 50})
-EDITOR = ("claude-haiku-4-5-20251001", {"input_tokens": 500, "output_tokens": 1500})
+EDITOR = ("claude-opus-5-5", {"input_tokens": 500, "output_tokens": 1500})
 VERIFIER = (
     "claude-opus-5",
     {"input_tokens": 200, "output_tokens": 800, "cache_read_input_tokens": 3000},
 )
-# Per million: sonnet-5 2 / 10 / 2.50 write; haiku-4-5 1 / 5; opus-5 5 / 25 / 0.50 read.
+# Per million: sonnet-5 2 / 10 / 2.50 write; opus-5-5 4 / 20; opus-5 5 / 25 / 0.50 read.
 EXPECTED_USD = (
     (1000 * 2 + 2000 * 10 + 3000 * 2.5)  # writer
     + (100 * 2 + 50 * 10)  # implied-claim topic call
-    + (500 * 1 + 1500 * 5)  # editor
+    + (500 * 4 + 1500 * 20)  # editor
     + (200 * 5 + 800 * 25 + 3000 * 0.5)  # verifier
 ) / 1_000_000
 REWRITTEN = (
@@ -108,9 +108,9 @@ async def test_job_records_its_cost_priced_per_model(sqlite_store, caplog):
         result = await _run(sqlite_store, llm, pricing=load_model_pricing())
 
     assert len(llm.calls) == 4
-    assert EXPECTED_USD == pytest.approx(0.0607)
+    assert EXPECTED_USD == pytest.approx(0.0847)
     assert _publish_metrics(result)["cost_estimate_usd"] == pytest.approx(EXPECTED_USD)
-    assert "est_cost=$0.0607" in caplog.text
+    assert "est_cost=$0.0847" in caplog.text
 
 
 async def test_implied_claim_calls_count_toward_the_job_totals(sqlite_store):

@@ -33,9 +33,9 @@ def test_packaged_table_prices_the_live_tested_models():
     for model in (
         "claude-sonnet-5",
         "claude-opus-5",
-        "claude-sonnet-4-6",
-        "claude-haiku-4-5",
+        "claude-sonnet-5-5",
         "claude-opus-5-5",
+        "claude-fable-5-2",
     ):
         assert model in table
     sonnet = table["claude-sonnet-5"]
@@ -45,10 +45,29 @@ def test_packaged_table_prices_the_live_tested_models():
     assert all(p.cache_read < p.input for p in table.values())
 
 
+def test_no_4x_model_is_priced_and_sonnet_5_5_reads_cache_at_its_own_rate():
+    table = load_model_pricing()
+
+    assert not [m for m in table if "-4-" in m]
+    assert table["claude-sonnet-5-5"].cache_read == 0.10
+    assert table["claude-sonnet-5"].cache_read == 0.20
+
+
+def test_haiku_5_5_is_priced_at_its_rate_for_prompts_up_to_100k_tokens():
+    """Its prices are five times higher for a prompt over 100,000 tokens. A
+    per-model usage sum cannot tell which requests were, so the estimate
+    uses the lower rate and can understate."""
+    haiku = load_model_pricing()["claude-haiku-5-5"]
+
+    assert (haiku.input, haiku.output) == (0.10, 0.50)
+    assert (haiku.cache_write, haiku.cache_read) == (0.125, 0.01)
+    assert haiku.cost_usd(FULL) == pytest.approx(0.735)
+
+
 def test_snapshot_dates_match_and_newer_models_do_not_inherit_a_price():
     table = load_model_pricing()
 
-    assert price_for("claude-haiku-4-5-20251001", table) == table["claude-haiku-4-5"]
+    assert price_for("claude-sonnet-5-20260801", table) == table["claude-sonnet-5"]
     assert price_for("claude-opus-5-5", table) != table["claude-opus-5"]
     assert price_for("claude-opus-5-7", table) is None  # no prefix guessing
     assert price_for("mock", table) is None
@@ -61,7 +80,7 @@ def test_cost_adds_the_four_token_kinds_per_model():
     total = estimate_cost_usd(
         {
             "claude-sonnet-5": {"input_tokens": 1000, "output_tokens": 2000},
-            "claude-haiku-4-5-20251001": {"cache_read_input_tokens": 10_000},
+            "claude-sonnet-5-5-20260801": {"cache_read_input_tokens": 10_000},
         },
         table,
     )

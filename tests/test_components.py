@@ -243,7 +243,7 @@ async def test_build_pipeline_accepts_prebuilt_components(tmp_path: Path):
 
 def _b3_config(tmp_path: Path, verifier_model: str | None) -> EngineConfig:
     return EngineConfig(
-        llm=LLMConfig(api_key="test-key", model="claude-sonnet-4-6"),
+        llm=LLMConfig(api_key="test-key", model="claude-sonnet-5-5"),
         verifier=VerifierConfig(model=verifier_model),
         crawl=CrawlConfig(api_key="test-key"),
         evidence_store=EvidenceStoreConfig(sqlite_path=tmp_path / "ev.db"),
@@ -269,7 +269,7 @@ async def test_verifier_model_gets_its_own_provider(tmp_path: Path):
     assert components.verifier_llm is not components.llm
     assert components.verifier_llm._config.model == "claude-opus-5"
     assert components.verifier_llm._config.api_key == "test-key"
-    assert components.llm._config.model == "claude-sonnet-4-6"
+    assert components.llm._config.model == "claude-sonnet-5-5"
     assert pipeline._verifier._llm is components.verifier_llm
     assert pipeline._writer._llm is components.llm
     assert components.editor is not None
@@ -296,11 +296,11 @@ async def test_role_settings_build_per_role_providers(tmp_path: Path):
     components = build_components(config, ConfigRegistry.load(Path("."), engine=config))
 
     writer_cfg = components.llm._config
-    assert (writer_cfg.model, writer_cfg.max_tokens) == ("claude-sonnet-4-6", 64000)
+    assert (writer_cfg.model, writer_cfg.max_tokens) == ("claude-sonnet-5-5", 64000)
     assert components.implied_claims._llm is components.llm
     editor_cfg = components.editor._llm._config
     assert (editor_cfg.effort, editor_cfg.max_tokens) == ("medium", 32000)
-    assert editor_cfg.model == "claude-sonnet-4-6"
+    assert editor_cfg.model == "claude-sonnet-5-5"
     verifier_cfg = components.verifier_llm._config
     assert (verifier_cfg.effort, verifier_cfg.max_tokens) == ("high", None)
     assert verifier_cfg.api_key == "test-key"
@@ -397,7 +397,7 @@ async def test_verifier_requests_use_the_verifier_model(tmp_path: Path):
         await store.close()
 
     models = [c.kwargs["model"] for c in client.messages.create.call_args_list]
-    assert models == ["claude-sonnet-4-6", "claude-opus-5"]
+    assert models == ["claude-sonnet-5-5", "claude-opus-5"]
 
 
 def test_componentset_completeness_snapshot():

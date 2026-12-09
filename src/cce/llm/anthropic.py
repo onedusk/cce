@@ -28,57 +28,22 @@ _EVIDENCE_END_MARKERS = [
     "=== END EVIDENCE ===",
 ]
 
-# Model capability rules, keyed by model-ID prefix. Each lists the finite
-# legacy set, so any model not matched is treated as current and a new
-# release needs no code change.
+# Model capability rules, keyed by model-ID prefix. Only the Claude 5.x
+# models are handled: `thinking`, `effort` and the output schema go to every
+# model as configured, so a setting a model rejects comes back as its 400.
 #
-# Models without adaptive thinking (Opus 4.5, Haiku 4.5 and older): the
-# `thinking` setting is never sent to them (B2).
-_PRE_ADAPTIVE_MODEL_PREFIXES: tuple[str, ...] = (
-    "claude-3",
-    "claude-opus-4-0",
-    "claude-opus-4-1",
-    "claude-opus-4-2025",
-    "claude-sonnet-4-0",
-    "claude-sonnet-4-2025",
-    "claude-opus-4-5",
-    "claude-sonnet-4-5",
-    "claude-haiku-4-5",
-)
-# Models without effort: the pre-adaptive set minus Opus 4.5, which accepts
-# `output_config.effort` (low/medium/high) though not adaptive thinking.
-_NO_EFFORT_MODEL_PREFIXES: tuple[str, ...] = tuple(
-    p for p in _PRE_ADAPTIVE_MODEL_PREFIXES if p != "claude-opus-4-5"
-)
-# Models with effort that reject `xhigh` / `max` with a 400.
-_NO_XHIGH_EFFORT_MODEL_PREFIXES: tuple[str, ...] = ("claude-opus-4-5",)
-# Models that still accept sampling parameters (B1): the pre-adaptive set
-# plus the 4.6 family. Every model from Opus 4.7 on (Opus 4.7/4.8/5,
-# Sonnet 5, Fable 5) rejects `temperature` with a 400.
-_SAMPLING_MODEL_PREFIXES: tuple[str, ...] = _PRE_ADAPTIVE_MODEL_PREFIXES + (
-    "claude-opus-4-6",
-    "claude-sonnet-4-6",
-)
-# Models without structured outputs (`output_config.format`): only retired
-# ones. Every model the Models API listed on 2026-09-23 supports it, from
-# Haiku 4.5 / Sonnet 4.5 / Opus 4.5 up.
-_NO_STRUCTURED_OUTPUT_MODEL_PREFIXES: tuple[str, ...] = (
-    "claude-3",
-    "claude-opus-4-0",
-    "claude-opus-4-2025",
-    "claude-sonnet-4-0",
-    "claude-sonnet-4-2025",
-)
-# Models that reject `thinking: {type: "disabled"}` with a 400: Fable 5 /
-# 5.1, Mythos 5 / 5.1 and Opus 5.5 at every effort, Opus 5 only at effort
-# xhigh/max. Any other model gets the setting passed through.
+# Models that reject `thinking: {type: "disabled"}` with a 400 at every
+# effort: Fable 5.x, Mythos 5.x, Opus 5.5 and Sonnet 5.5.
 _NO_DISABLED_THINKING_MODEL_PREFIXES: tuple[str, ...] = (
     "claude-fable-5",
     "claude-mythos-5",
     "claude-opus-5-5",
+    "claude-sonnet-5-5",
 )
+# Models that reject it only at effort xhigh/max: Opus 5 and Haiku 5.5.
 _NO_DISABLED_THINKING_AT_HIGH_EFFORT_MODEL_PREFIXES: tuple[str, ...] = (
     "claude-opus-5",
+    "claude-haiku-5-5",
 )
 
 
@@ -89,8 +54,8 @@ def _check_disabled_thinking(config: LLMConfig) -> None:
     model = config.model
     if model.startswith(_NO_DISABLED_THINKING_MODEL_PREFIXES):
         raise ConfigError(
-            f"thinking: disabled is rejected by {model} (thinking is always on); "
-            "unset thinking and lower effort instead."
+            f"thinking: disabled is rejected by {model}; unset thinking and "
+            "lower effort instead."
         )
     if model.startswith(
         _NO_DISABLED_THINKING_AT_HIGH_EFFORT_MODEL_PREFIXES
@@ -98,17 +63,6 @@ def _check_disabled_thinking(config: LLMConfig) -> None:
         raise ConfigError(
             f"thinking: disabled is rejected by {model} at effort "
             f"{config.effort}; use effort high or lower, or unset thinking."
-        )
-
-
-def _check_effort(config: LLMConfig) -> None:
-    """Raise ConfigError when ``effort`` would 400 on every call."""
-    if config.effort in ("xhigh", "max") and config.model.startswith(
-        _NO_XHIGH_EFFORT_MODEL_PREFIXES
-    ):
-        raise ConfigError(
-            f"effort: {config.effort} is rejected by {config.model}, which "
-            "takes only low/medium/high."
         )
 
 
@@ -130,21 +84,8 @@ class AnthropicProvider:
 
     def __init__(self, config: LLMConfig) -> None:
         _check_disabled_thinking(config)
-        _check_effort(config)
         self._config = config
         self._client = anthropic.AsyncAnthropic(api_key=config.api_key, max_retries=2)
-        self._accepts_adaptive = not config.model.startswith(
-            _PRE_ADAPTIVE_MODEL_PREFIXES
-        )
-        # With thinking on, even the 4.6 models reject any temperature but 1.
-        thinking_on = self._accepts_adaptive and config.thinking == "adaptive"
-        self._accepts_sampling = (
-            config.model.startswith(_SAMPLING_MODEL_PREFIXES) and not thinking_on
-        )
-        self._accepts_effort = not config.model.startswith(_NO_EFFORT_MODEL_PREFIXES)
-        self._accepts_output_schema = not config.model.startswith(
-            _NO_STRUCTURED_OUTPUT_MODEL_PREFIXES
-        )
 
     async def complete(
         self,
@@ -173,22 +114,15 @@ class AnthropicProvider:
             "messages": api_messages,
             "max_tokens": max_tokens or await self._default_max_tokens(),
         }
-        if self._accepts_sampling:
-            # Through extra_body, not as a keyword: SDK 1.x dropped
-            # `temperature` from its signatures (a TypeError before any
-            # request) while the API still takes it on these models, and
-            # extra_body is merged into the request JSON on 0.x and 1.x alike.
-            kwargs["extra_body"] = {
-                "temperature": (
-                    temperature if temperature is not None else self._config.temperature
-                )
-            }
+        # `temperature` is never sent: API version 2026-10-21 (the default of
+        # SDK 2.x) rejects it on every model, at any value, with a 400. The
+        # argument stays on the LLMProvider protocol for other providers.
         output_config: dict = {}
-        if self._accepts_adaptive and self._config.thinking is not None:
+        if self._config.thinking is not None:
             kwargs["thinking"] = {"type": self._config.thinking}
-        if self._accepts_effort and self._config.effort is not None:
+        if self._config.effort is not None:
             output_config["effort"] = self._config.effort
-        if output_schema is not None and self._accepts_output_schema:
+        if output_schema is not None:
             # Structured outputs: the reply is constrained to valid JSON
             # matching the schema, so it always parses.
             output_config["format"] = {"type": "json_schema", "schema": output_schema}
