@@ -16,7 +16,7 @@ Four engine problems a live run surfaced in December 2026, and the move from the
 
 ### Fixed: a path that ran out of rewrites kept its last draft, not its best
 - A path that ends without a pass (iterations used up, a review decision, or the token budget) now keeps the draft the verifier rated best, where it kept the last one written. A rewrite can come back worse: one live run kept a 52-word third draft (confidence 0.125) over a 1,661-word first draft (0.843).
-- Drafts are ranked by the claims the verifier supported less the ones it flagged (unsupported, uncited, leakage, conflicts), then by confidence, then the later iteration. Counting claims keeps a one-sentence draft below a full one.
+- Drafts are ranked by the claims the verifier supported less the ones it flagged (unsupported, uncited, leakage, conflicts), then by confidence, then the later iteration. Counting claims keeps a one-sentence draft below a full one. The ranking reads the verifier's counts only: a draft the gate also faulted for an unresolved citation marker or footnote syntax can still be the one kept. The path is in review either way and the kept draft's feedback names those faults.
 - The path's `PathVerification` record describes the kept draft: `iteration`, `confidence`, `coverage`, `report` and `feedback` are that draft's, and the feedback says which draft was kept and that the last was set aside. `decision` is still the terminal one, so job statuses do not change. `GateResult.kept` marks the kept draft's result.
 
 ### Fixed: a cancelled or timed-out job kept nothing

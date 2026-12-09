@@ -138,10 +138,9 @@ async def test_config_defaults_used(mock_cls: MagicMock) -> None:
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
         "claude-sonnet-5",
-        "claude-sonnet-5-5",
         "claude-opus-5-5",
-        "claude-haiku-5-5",
         "claude-fable-5-2",
+        "claude-future-9",
     ],
 )
 @pytest.mark.parametrize("thinking", ["adaptive", None])

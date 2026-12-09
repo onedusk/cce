@@ -290,6 +290,8 @@ class TestEmitJobStatusGuard:
             JobStatus.READY_FOR_APPROVAL,
             # A failed job can carry the package of the paths that completed.
             JobStatus.FAILED,
+            # So can a cancelled one.
+            JobStatus.CANCELLED,
         ],
     )
     def test_non_completed_job_is_refused(self, tmp_path, status):
@@ -303,6 +305,18 @@ class TestEmitJobStatusGuard:
         assert result.exit_code == 1
         assert f"job status '{status.value}'" in result.output
         assert "--force" in result.output
+        assert list(target.iterdir()) == []
+
+    def test_all_skips_a_cancelled_job_with_a_package(self, tmp_path):
+        db_path = tmp_path / "test.db"
+        target = tmp_path / "content"
+        target.mkdir()
+        asyncio.run(_seed_store(db_path, JobStatus.CANCELLED))
+
+        result = _run_emit("--all", db_path=db_path, target=target)
+
+        assert result.exit_code == 1
+        assert "no completed jobs found" in result.output
         assert list(target.iterdir()) == []
 
     def test_failed_job_without_a_package_names_its_status(self, tmp_path):
